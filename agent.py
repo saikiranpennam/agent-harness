@@ -13,6 +13,8 @@ client = OpenAI(
 MODEL = "z-ai/glm-5.3-flash"
 SKILL_PATH = Path("agent_skills/socratic-tutor/SKILL.md")
 
+PROJECT_DIR = Path(__file__).resolve().parent
+SESSION_FILE = PROJECT_DIR / "data"/ "sessions" / ".tutor_session.json"
 
 # helper functions
 def list_files(folder: Path) -> str:
@@ -164,30 +166,54 @@ messages = [
         "content": SYSTEM_PROMPT,
     }
 ]
+lesson_history = []
+
+if SESSION_FILE.exists():
+    lesson_history = json.loads(SESSION_FILE.read_text(encoding="utf-8"))
+    messages.extend(lesson_history)
+    trace("memory", "harness", f"restored {len(lesson_history)} messages")
 
 
-while True:
-    user_input = input("you -> harness: ").strip()
-    
-    if user_input.lower() in {"q", "quit", "exit"}:
-        print("Harness terminated by you.")
-        break
+if __name__=="__main__":
+    SESSION_FILE.parent.mkdir(parents=True, exist_ok=True)
 
-    messages.append({"role": "user", "content": user_input})
 
-    reply = ask_model(messages)
+    while True:
+        user_input = input("you -> harness: ").strip()
+        
+        if user_input.lower() in {"q", "quit", "exit"}:
+            print("Harness terminated by you.")
+            break
 
-    while reply.tool_calls:
-        for call in reply.tool_calls:
-            result = run_tools(call)
-            messages.append(
-                {
-                    "role": "tool",
-                    "tool_call_id": call.id,
-                    "content": result,
-                },
-            )
+        messages.append({"role": "user", "content": user_input})
 
         reply = ask_model(messages)
 
-    print(f"harness -> you: {reply.content}")
+        while reply.tool_calls:
+            for call in reply.tool_calls:
+                result = run_tools(call)
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call.id,
+                        "content": result,
+                    },
+                )
+
+            reply = ask_model(messages)
+
+        if reply.content:
+            lesson_history.extend([
+                {"role": "user", "content": user_input},
+                {"role": "assistant", "content": reply.content},
+            ])
+
+            temporary = SESSION_FILE.with_suffix(".tmp")
+            temporary.write_text(
+                json.dumps(lesson_history, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            temporary.replace(SESSION_FILE)
+            trace("harness", "memory", f"saved {len(lesson_history)} messages")
+
+        print(f"harness -> you: {reply.content}")
